@@ -7,10 +7,14 @@
     <link rel="stylesheet" href="styles.css" type="text/css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
-      .container { max-width: 800px; margin: 20px auto; padding: 0 15px; text-align: center; }
+      .container { box-sizing: border-box; width: 100%; max-width: 800px; margin: 20px auto; padding: 0 15px; text-align: center; }
       #current-price { font-size: 1.5rem; font-weight: bold; margin-bottom: 20px; color: #f7931a; }
-      canvas { background: #fff; border-radius: 8px; padding: 10px; margin-top: 10px; }
+      canvas { background: #fff; border-radius: 8px; margin-top: 10px; }
       .loading { text-align: center; color: #666; margin-top: 50px; }
+      .chart-periods { display: flex; justify-content: center; gap: 12px; margin: 12px 0; }
+      .chart-periods button { border: 0; padding: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+      .chart-periods button[aria-pressed="true"] { font-weight: bold; text-decoration: underline; }
+      .chart-periods button:disabled { opacity: 0.6; cursor: default; }
       footer { text-align: center; margin-top: 50px; }
     </style>
   </head>
@@ -19,9 +23,14 @@
       <h1>BTC</h1>
       <div id="current-price">Loading price...</div>
       
-      <div id="loader" class="loading">Loading market data...</div>
+      <div id="loader" class="loading" role="status">Loading market data...</div>
       <canvas id="btcChart" width="400" height="200"></canvas>
 
+      <div class="chart-periods" role="group" aria-label="Chart period">
+        <button type="button" value="week" aria-pressed="true" disabled>[Week]</button>
+        <button type="button" value="month" aria-pressed="false" disabled>[Month]</button>
+        <button type="button" value="year" aria-pressed="false" disabled>[Year]</button>
+      </div>
       <p><a href="index.html">[Back]</a></p>
       <footer>
         <p>with <span style="color:red">&hearts;</span> from Austria</p>
@@ -29,43 +38,75 @@
     </div>
 
     <script>
+      const periodDays = { week: 7, month: 30, year: 365 };
+      const periodButtons = document.querySelectorAll('.chart-periods button');
+      const currentPrice = document.getElementById('current-price');
+      const loader = document.getElementById('loader');
+      const canvas = document.getElementById('btcChart');
+      const weekDateFormat = new Intl.DateTimeFormat('en-US', {
+        day: '2-digit',
+        month: 'short',
+        timeZone: 'UTC'
+      });
+      const tooltipDateFormat = new Intl.DateTimeFormat('en-US', {
+        dateStyle: 'medium',
+        timeZone: 'UTC'
+      });
+      let dailyPrices;
+      let chart;
+      let selectedPeriod = 'week';
+
       async function fetchBTCData() {
         try {
-          // Fetch prices for the last 7 days in USD
-          const response = await fetch('https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=7&interval=daily');
-          if (!response.ok) throw new Error('API limit reached');
-          
-          const data = await response.json();
-          
-          const labels = data.prices.map(price => {
-            const date = new Date(price[0]);
-            return date.toLocaleDateString('en-US', { day: '2-digit', month: 'short' });
-          });
-          
-          const prices = data.prices.map(price => price[1]);
-          
-          // Get the latest price for the header
-          const latestPrice = prices[prices.length - 1];
-          document.getElementById('current-price').innerText = Math.round(latestPrice).toLocaleString('en-US') + " USD";
+          const response = await fetch('https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=365');
+          if (!response.ok) throw new Error('Market data request failed: ' + response.status);
 
-          document.getElementById('loader').style.display = 'none';
-          renderChart(labels, prices);
+          const { prices } = await response.json();
+          if (!prices?.length) throw new Error('No market data available');
+
+          // Keep the latest quote for each UTC day, including today's live quote.
+          const pricesByDay = new Map();
+          for (const [timestamp, price] of prices) {
+            const day = new Date(timestamp);
+            day.setUTCHours(0, 0, 0, 0);
+            pricesByDay.set(day.getTime(), price);
+          }
+          dailyPrices = [...pricesByDay];
+
+          const latestPrice = dailyPrices[dailyPrices.length - 1][1];
+          renderChart();
+          currentPrice.textContent = Math.round(latestPrice).toLocaleString('en-US') + ' USD';
+          loader.hidden = true;
+          for (const button of periodButtons) button.disabled = false;
         } catch (error) {
-          document.getElementById('loader').innerText = "Error loading data.";
-          document.getElementById('current-price').innerText = "--- USD";
+          loader.textContent = 'Error loading data.';
+          currentPrice.textContent = '--- USD';
           console.error(error);
         }
       }
 
-      function renderChart(labels, prices) {
-        const ctx = document.getElementById('btcChart').getContext('2d');
-        new Chart(ctx, {
+      function renderChart() {
+        const cutoff = new Date(dailyPrices[dailyPrices.length - 1][0]);
+        cutoff.setUTCDate(cutoff.getUTCDate() - periodDays[selectedPeriod]);
+        const points = dailyPrices.filter(([timestamp]) => timestamp >= cutoff.getTime());
+        const labels = points.map(([timestamp]) => timestamp);
+        const prices = points.map(([, price]) => price);
+
+        if (chart) {
+          chart.data.labels = labels;
+          chart.data.datasets[0].data = prices;
+          chart.options.scales.x.ticks.autoSkip = selectedPeriod !== 'year';
+          chart.update();
+          return;
+        }
+
+        chart = new Chart(canvas, {
           type: 'line',
           data: {
-            labels: labels,
+            labels,
             datasets: [{
               data: prices,
-              borderColor: '#f7931a', // Bitcoin Orange
+              borderColor: '#f7931a',
               backgroundColor: 'rgba(247, 147, 26, 0.2)',
               fill: true,
               tension: 0.3
@@ -74,21 +115,53 @@
           options: {
             responsive: true,
             plugins: {
-              legend: {
-                display: false // Entfernt das Label oben
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  title: ([point]) => tooltipDateFormat.format(point.chart.data.labels[point.dataIndex])
+                }
               }
             },
             scales: {
-              y: { 
+              x: {
+                afterBuildTicks(axis) {
+                  if (selectedPeriod !== 'year') return;
+                  const dates = axis.chart.data.labels.map(timestamp => new Date(timestamp));
+                  const lastMonth = dates[dates.length - 1].getUTCMonth();
+                  axis.ticks = axis.ticks.filter(({ value }) => {
+                    const month = dates[value].getUTCMonth();
+                    return value === 0 ? month !== lastMonth : month !== dates[value - 1].getUTCMonth();
+                  });
+                },
+                ticks: {
+                  maxRotation: 0,
+                  callback(index) {
+                    const date = new Date(this.chart.data.labels[index]);
+                    if (selectedPeriod === 'year') return date.getUTCMonth() + 1;
+                    if (selectedPeriod === 'month') return date.getUTCDate();
+                    return weekDateFormat.format(date);
+                  }
+                }
+              },
+              y: {
                 beginAtZero: false,
                 ticks: {
-                  callback: function(value) {
-                    return '$' + value.toLocaleString('en-US');
-                  }
+                  callback: value => '$' + value.toLocaleString('en-US')
                 }
               }
             }
           }
+        });
+      }
+
+      for (const button of periodButtons) {
+        button.addEventListener('click', () => {
+          if (selectedPeriod === button.value) return;
+          selectedPeriod = button.value;
+          for (const periodButton of periodButtons) {
+            periodButton.setAttribute('aria-pressed', periodButton === button);
+          }
+          renderChart();
         });
       }
 
