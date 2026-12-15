@@ -13,7 +13,7 @@
       .loading { text-align: center; color: #666; margin-top: 50px; }
       .chart-periods { display: flex; justify-content: center; gap: 12px; margin: 12px 0; }
       .chart-periods button { border: 0; padding: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-      .chart-periods button[aria-pressed="true"] { font-weight: bold; text-decoration: underline; }
+      .chart-periods button[aria-pressed="true"] { font-weight: bold; }
       .chart-periods button:disabled { opacity: 0.6; cursor: default; }
       footer { text-align: center; margin-top: 50px; }
     </style>
@@ -109,11 +109,14 @@
               borderColor: '#f7931a',
               backgroundColor: 'rgba(247, 147, 26, 0.2)',
               fill: true,
+              pointRadius: 0,
+              pointHoverRadius: 0,
               tension: 0.3
             }]
           },
           options: {
             responsive: true,
+            interaction: { mode: 'index', intersect: false },
             plugins: {
               legend: { display: false },
               tooltip: {
